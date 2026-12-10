@@ -47,7 +47,7 @@ input,select,textarea{width:100%;padding:11px;border:1px solid var(--bd);border-
 <div id="modal" onclick="if(event.target==this)closeModal()"><div class="box" id="mbox"></div></div>
 <div id="toast"></div>
 <div id="app">
-<div class="top"><div><span class="lg"></span><b id="sName">OG store</b> <span class="small" id="who"></span></div><button class="sm" onclick="logout()">🚪 خروج</button></div>
+<div class="top"><div><span class="lg"></span><b id="sName">OG store</b> <span class="small" id="who"></span></div><div><span id="cloud" class="small"></span> <button class="sm" onclick="logout()">🚪 خروج</button></div></div>
 <nav id="nav"></nav>
 
 <div id="home" class="page on">
@@ -107,6 +107,7 @@ input,select,textarea{width:100%;padding:11px;border:1px solid var(--bd);border-
 <p>🎨 لون المحل</p><div id="colors"></div></div>
 <div class="card"><h3>🔑 تغيير كلمة السر</h3><input id="oldP" type="password" placeholder="الحالية"><input id="newP" type="password" placeholder="الجديدة"><button class="btn" onclick="changePass()">تغيير</button></div>
 <div class="card admin"><h3>💾 نسخة احتياطية</h3><button class="btn green" onclick="showBackup()">عرض النسخة (انسخها واحفظها)</button><textarea id="bk" rows="4" placeholder="الصق النسخة هنا للاسترجاع"></textarea><button class="btn red" onclick="restore()">استرجاع من النص</button><p class="small">البيانات محفوظة على نفس الجهاز والمتصفح. خد نسخة بشكل دوري.</p></div>
+<div class="card admin"><h3>☁️ المزامنة بين الأجهزة</h3><div id="cloudSt" class="small"></div><input id="cEm" type="email" placeholder="إيميل حساب المحل (Supabase)"><input id="cPw" type="password" placeholder="كلمة السر"><button class="btn red" onclick="cloudConnect()">ربط الجهاز</button><button class="btn" onclick="cloudOff()">فصل الجهاز</button></div>
 </div></div>
 </div>
 
@@ -125,7 +126,7 @@ async function hash(p){try{const b=await crypto.subtle.digest('SHA-256',new Text
 function toast(t){const e=$('toast');e.textContent=t;e.style.display='block';clearTimeout(toast.t);toast.t=setTimeout(()=>e.style.display='none',2600)}
 function modal(h){$('mbox').innerHTML=h;$('modal').style.display='flex'}function closeModal(){$('modal').style.display='none'}
 function ask(b,f){if(b.dataset.s){f();return}b.dataset.s=1;const t=b.textContent;b.textContent='متأكد؟ اضغط تاني';setTimeout(()=>{delete b.dataset.s;b.textContent=t},3000)}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render()}
+function save(){S.updated=Date.now();try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}render();cloudSoon()}
 async function init(){
  try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}
  S=Object.assign({products:[],invoices:[],customers:[],suppliers:[],expenses:[],users:[],seq:1000,set:{name:'OG store',phone:'',addr:'',theme:'#c8453b'}},S||{});
@@ -146,7 +147,7 @@ function start(){
  $('filters').innerHTML=['الكل',...Object.keys(GR)].map(f=>`<button class="sm" onclick="filt='${f}';render()">${f}</button>`).join('');
  $('colors').innerHTML=['#c8453b','#9b111e','#b91c1c','#111111','#2563eb'].map(c=>`<button class="sm" style="background:${c};width:34px;height:34px;border-radius:50%" onclick="setTheme('${c}')"></button>`).join('');
  $('stName').value=S.set.name;$('stPhone').value=S.set.phone;$('stAddr').value=S.set.addr;
- changeSizes();show('home');render();
+ changeSizes();show('home');render();cloudUi();cloudPull();
 }
 function show(id){document.querySelectorAll('.page').forEach(p=>p.classList.toggle('on',p.id==id));document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.p==id))}
 function sizesFor(c){if(GR['احذية'].includes(c))return['40','41','42','43','44','45','46'];if(GR['برفانات'].includes(c))return['50 مل','100 مل','200 مل'];if(GR['اكسسوارات'].includes(c))return['مقاس واحد'];return['S','M','L','XL','XXL','XXXL']}
@@ -232,6 +233,31 @@ function render(){
  $('eTotal').textContent=n(S.expenses.reduce((s,e)=>s+e.amt,0));
  $('userList').innerHTML=S.users.map(u=>`<div class="row">${esc(u.name)} - ${u.role} ${u.name!=me.name?`<button class="sm" onclick="ask(this,()=>delUser('${esc(u.name)}'))">حذف</button>`:''}</div>`).join('');
 }
+
+const SB_URL='https://gkqserrkpwiastelrxxj.supabase.co',SB_KEY='sb_publishable_M5ype7ZcPg-cceMZUbZl4A_GFD-0Ihz';
+let sb=null,pushT,pulling=false;try{sb=JSON.parse(localStorage.getItem('og_sb')||'null')}catch(e){}
+async function sbAuth(body,grant){const r=await fetch(SB_URL+'/auth/v1/token?grant_type='+grant,{method:'POST',headers:{apikey:SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});const j=await r.json();if(!r.ok)throw new Error(j.error_description||j.msg||'فشل');sb={t:j.access_token,r:j.refresh_token,exp:Date.now()+j.expires_in*1000-60000};try{localStorage.setItem('og_sb',JSON.stringify(sb))}catch(e){}}
+async function sbFetch(path,opt={}){if(!sb)throw new Error('off');if(Date.now()>sb.exp)await sbAuth({refresh_token:sb.r},'refresh_token');const r=await fetch(SB_URL+'/rest/v1/'+path,Object.assign({},opt,{headers:Object.assign({apikey:SB_KEY,Authorization:'Bearer '+sb.t,'Content-Type':'application/json'},opt.headers||{})}));if(!r.ok)throw new Error(String(r.status));return r.status==204?null:r.json()}
+function setCloud(st){const t={ok:'☁️ متزامن',err:'⚠️ المزامنة واقفة'}[st]||'';if($('cloud'))$('cloud').textContent=t}
+function cloudUi(){setCloud(sb?'ok':null);if($('cloudSt'))$('cloudSt').textContent=sb?'✅ الجهاز ده مربوط بالسحابة. أي تعديل بيظهر على باقي الأجهزة في ثواني.':'غير مربوط. اربط كل جهاز مرة واحدة بإيميل وكلمة سر حساب المحل.'}
+function cloudSoon(){if(!sb)return;clearTimeout(pushT);pushT=setTimeout(cloudPush,700)}
+async function cloudPush(){if(!sb)return;try{await sbFetch('store_data',{method:'POST',headers:{Prefer:'resolution=merge-duplicates,return=minimal'},body:JSON.stringify({id:'main',data:S,updated_at:new Date().toISOString()})});setCloud('ok')}catch(e){setCloud('err')}}
+function adopt(d){S=Object.assign({products:[],invoices:[],customers:[],suppliers:[],expenses:[],users:[],seq:1000,set:{name:'OG store',phone:'',addr:'',theme:'#c8453b'}},d);try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){}if(me)me=S.users.find(u=>u.name==me.name)||me;document.documentElement.style.setProperty('--a',S.set.theme||'#c8453b');render()}
+async function cloudPull(){if(!sb||pulling)return;pulling=true;try{const rows=await sbFetch('store_data?id=eq.main&select=data');if(!rows.length)await cloudPush();else{const d=rows[0].data,r=d.updated||0,l=S.updated||0;if(r>l)adopt(d);else if(r<l)await cloudPush()}setCloud('ok')}catch(e){setCloud('err')}pulling=false}
+async function cloudConnect(){const em=$('cEm').value.trim(),pw=$('cPw').value;if(!em||!pw)return toast('اكتب الإيميل وكلمة السر');
+ try{await sbAuth({email:em,password:pw},'password')}catch(e){return toast(e.message=='Failed to fetch'?'مفيش اتصال بالسيرفر - اتأكد من النت ومن الرابط':'تعذر الدخول: '+e.message)}
+ $('cPw').value='';
+ try{const rows=await sbFetch('store_data?id=eq.main&select=data');
+  if(!rows.length){await cloudPush();toast('تم الربط ورفع بيانات الجهاز ✅')}
+  else if(!S.products.length&&!S.invoices.length){adopt(rows[0].data);toast('تم الربط وتنزيل بيانات المحل ✅')}
+  else modal('<h3 style="margin-top:0">فيه بيانات على السحابة وعلى الجهاز</h3><p class="small">اختار اللي تعتمد عليه:</p><button class="btn red" onclick="useCloud()">نزّل بيانات السحابة (بيانات الجهاز ده هتتمسح)</button><button class="btn" onclick="useLocal()">ارفع بيانات الجهاز (هتستبدل السحابة)</button><button class="sm" onclick="cloudOff();closeModal()">إلغاء</button>')}
+ catch(e){toast(e.message=='404'?'الجدول مش موجود: شغّل كود SQL في Supabase':'تعذر الاتصال بالسحابة ('+e.message+')');setCloud('err')}
+ cloudUi()}
+async function useCloud(){try{const r=await sbFetch('store_data?id=eq.main&select=data');adopt(r[0].data);closeModal();toast('تم التنزيل ✅')}catch(e){toast('فشل')}}
+async function useLocal(){S.updated=Date.now();await cloudPush();closeModal();toast('تم الرفع ✅')}
+function cloudOff(){sb=null;try{localStorage.removeItem('og_sb')}catch(e){}cloudUi();toast('تم فصل الجهاز')}
+setInterval(()=>{if(sb&&me&&!document.hidden)cloudPull()},8000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&sb&&me)cloudPull()});
 renderCart();init();
 </script>
 </body>
